@@ -37,3 +37,8 @@ print(result.regime, result.reason)
 ```
 
 The caller must pass closed candles only. This engine remains analysis-only and does not create or execute trades.
+
+The multi-timeframe scanner now uses the complete `config/intelligence.json`
+file by default so it can display regime, structure, liquidity, and optional
+confirmation analysis together. The older `--regime-config` scanner option
+remains available for regime-only output.

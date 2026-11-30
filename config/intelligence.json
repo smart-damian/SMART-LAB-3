@@ -1,0 +1,54 @@
+{
+  "regime": {
+    "high_column": "High",
+    "low_column": "Low",
+    "close_column": "Close",
+    "fast_ema": 20,
+    "slow_ema": 50,
+    "adx_period": 14,
+    "slope_lookback": 5,
+    "volatility_baseline": 50,
+    "min_bars": 80,
+    "trend_adx": 22.0,
+    "range_adx": 18.0,
+    "high_volatility_ratio": 1.8,
+    "ema_adjust": false,
+    "volatility_detection_enabled": true,
+    "volatility_has_priority": true,
+    "ranging_detection_enabled": true,
+    "trend_detection_enabled": true,
+    "require_ema_alignment": true,
+    "require_slope_confirmation": true,
+    "volatility_baseline_method": "median"
+  },
+  "structure": {
+    "high_column": "High",
+    "low_column": "Low",
+    "close_column": "Close",
+    "left_bars": 3,
+    "right_bars": 3,
+    "min_bars": 30,
+    "break_buffer": 0.0
+  },
+  "liquidity": {
+    "equal_level_tolerance_pct": 0.001,
+    "min_touches": 2,
+    "sweep_buffer_pct": 0.0
+  },
+  "confirmation": {
+    "open_column": "Open",
+    "high_column": "High",
+    "low_column": "Low",
+    "close_column": "Close",
+    "volume_column": "Volume",
+    "momentum_lookback": 3,
+    "volume_period": 20,
+    "min_body_ratio": 0.5,
+    "min_close_position": 0.7,
+    "min_momentum_pct": 0.0,
+    "min_volume_ratio": 1.2,
+    "min_score": 0.75,
+    "use_volume": true,
+    "min_timeframe_agreement": 0.6
+  }
+}
