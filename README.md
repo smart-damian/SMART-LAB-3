@@ -49,6 +49,34 @@ python scan_tf.py 1d
 Local runs keep their memory in the `state/` folder (ignored by git). Delete a file in
 `state/` to make that timeframe "forget" and alert again.
 
+## SMA trend filter for BUY/SELL signals
+
+The multi-timeframe signal scanner applies a configurable moving-average trend gate before
+creating Alert 1 signals or counting them toward Alert 2:
+
+- **BUY** is allowed only when the fast SMA is above the slow SMA.
+- **SELL** is allowed only when the fast SMA is below the slow SMA.
+- Equal SMAs, or insufficient completed-candle history, block both directions.
+- The filter uses completed candles so a still-forming candle cannot flip the trend decision.
+- This gate does not change support/resistance levels or ATR calculations.
+
+Defaults are **50 SMA / 200 SMA**, enabled. Edit `config/signal.json`:
+
+```json
+{
+  "sma_trend_filter": {
+    "enabled": true,
+    "fast_period": 50,
+    "slow_period": 200,
+    "close_column": "Close"
+  }
+}
+```
+
+Set `enabled` to `false` to restore the previous unfiltered signal behavior. You can also
+supply another file with `--signal-config path/to/file.json`. The fast period must be
+smaller than the slow period. Both periods are measured in candles of the timeframe being scanned.
+
 ## Intelligence analysis
 
 `scan_tf.py` also prints a per-symbol intelligence report for completed candles:
