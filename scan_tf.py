@@ -35,10 +35,13 @@ from notifier import NotifyError, send_telegram
 from state import load_state, save_state, state_path
 from timeframes import ALERT2, TIMEFRAMES, Alert2Setting, Timeframe, get_timeframe, resample_ohlc
 from intelligence.regime import RegimeConfig, RegimeResult, classify_regime
+from intelligence.integration import IntelligenceConfig, analyze_market_intelligence
+from intelligence.diagnostics import IntelligenceDiagnosticReport, build_intelligence_diagnostics
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_STATE_DIR = BASE_DIR / "state"
 DEFAULT_REGIME_CONFIG = BASE_DIR / "config" / "market_regime.json"
+DEFAULT_INTELLIGENCE_CONFIG = BASE_DIR / "config" / "intelligence.json"
 
 
 def drop_forming_candle(df, tf: Timeframe, now: datetime | None = None):
@@ -59,6 +62,16 @@ def drop_forming_candle(df, tf: Timeframe, now: datetime | None = None):
     return df.iloc[:-1] if last + pd.Timedelta(minutes=tf.minutes) > current else df
 
 
+def _confirmation_direction(alerts: list[Alert]) -> str | None:
+    """Return a direction only when the existing scanner has one unambiguous candidate."""
+    signals = {alert.signal for alert in alerts}
+    if signals == {"BUY"}:
+        return "BULLISH"
+    if signals == {"SELL"}:
+        return "BEARISH"
+    return None
+
+
 def _run_scan(
     tf: Timeframe,
     symbols: list[str],
@@ -66,14 +79,18 @@ def _run_scan(
     fetch: Callable = fetch_ohlc,
     regime_config: RegimeConfig | None = None,
     now: datetime | None = None,
+    intelligence_config: IntelligenceConfig | None = None,
+    atr_mult: float = ATR_MULT,
 ):
-    """Shared scan implementation; regime analysis is optional and isolated."""
+    """Shared scan; optional intelligence analyses only completed candles."""
     raw = fetch(symbols, period=tf.period, interval=tf.interval)
     results: list[SymbolLevels] = []
     atrs: dict[str, float] = {}
     skipped: list[str] = []
     regimes: dict[str, RegimeResult | None] = {}
     regime_errors: dict[str, str] = {}
+    intelligence_reports: dict[str, IntelligenceDiagnosticReport | None] = {}
+    intelligence_errors: dict[str, str] = {}
 
     for symbol in symbols:
         df = extract_symbol(raw, symbol)
@@ -85,10 +102,30 @@ def _run_scan(
 
             # Keep the established level and ATR calculations unchanged.
             atr = compute_atr(df.tail(tf.lookback), atr_period)
-            results.append(analyze(symbol, df, tf.lookback))
+            level_result = analyze(symbol, df, tf.lookback)
+            results.append(level_result)
             atrs[symbol] = atr
 
-            if regime_config is not None:
+            if intelligence_config is not None:
+                closed = drop_forming_candle(df, tf, now).tail(tf.lookback)
+                try:
+                    # Confirmation evaluates only an unambiguous candidate already
+                    # produced by the existing level scanner. It does not create alerts.
+                    candidate_alerts = find_alerts(level_result, atr, atr_mult)
+                    direction = _confirmation_direction(candidate_alerts)
+                    intelligence_result = analyze_market_intelligence(
+                        closed, direction=direction, config=intelligence_config
+                    )
+                    regimes[symbol] = intelligence_result.regime
+                    intelligence_reports[symbol] = build_intelligence_diagnostics(
+                        intelligence_result
+                    )
+                except ValueError as exc:
+                    # Intelligence failure must never suppress the normal scan result.
+                    regimes[symbol] = None
+                    intelligence_reports[symbol] = None
+                    intelligence_errors[symbol] = str(exc)
+            elif regime_config is not None:
                 closed = drop_forming_candle(df, tf, now).tail(tf.lookback)
                 try:
                     regimes[symbol] = classify_regime(closed, regime_config)
@@ -99,7 +136,10 @@ def _run_scan(
         except ValueError:
             skipped.append(symbol)
 
-    return results, atrs, skipped, regimes, regime_errors
+    return (
+        results, atrs, skipped, regimes, regime_errors,
+        intelligence_reports, intelligence_errors,
+    )
 
 
 def run_scan(
@@ -109,7 +149,7 @@ def run_scan(
     fetch: Callable = fetch_ohlc,
 ) -> tuple[list[SymbolLevels], dict[str, float], list[str]]:
     """Backward-compatible scan API used by existing callers and tests."""
-    results, atrs, skipped, _, _ = _run_scan(tf, symbols, atr_period, fetch)
+    results, atrs, skipped, _, _, _, _ = _run_scan(tf, symbols, atr_period, fetch)
     return results, atrs, skipped
 
 
@@ -122,7 +162,44 @@ def run_scan_with_regimes(
     now: datetime | None = None,
 ):
     """Run the normal scan and attach analysis from completed candles only."""
-    return _run_scan(tf, symbols, atr_period, fetch, regime_config, now)
+    results, atrs, skipped, regimes, regime_errors, _, _ = _run_scan(
+        tf, symbols, atr_period, fetch, regime_config, now
+    )
+    return results, atrs, skipped, regimes, regime_errors
+
+
+def run_scan_with_intelligence(
+    tf: Timeframe,
+    symbols: list[str],
+    intelligence_config: IntelligenceConfig,
+    atr_period: int = ATR_PERIOD,
+    atr_mult: float = ATR_MULT,
+    fetch: Callable = fetch_ohlc,
+    now: datetime | None = None,
+):
+    """Run the normal scan plus analysis-only intelligence on completed candles."""
+    return _run_scan(
+        tf, symbols, atr_period, fetch,
+        now=now, intelligence_config=intelligence_config, atr_mult=atr_mult,
+    )
+
+
+def build_intelligence_report(
+    reports: dict[str, IntelligenceDiagnosticReport | None],
+    errors: dict[str, str] | None = None,
+) -> str:
+    """Format per-symbol diagnostics for console output only."""
+    errors = errors or {}
+    lines = ["INTELLIGENCE ANALYSIS (informational only; does not change alerts)"]
+    for symbol in sorted(set(reports) | set(errors)):
+        report = reports.get(symbol)
+        if report is None:
+            lines.append(f"{symbol}: UNAVAILABLE — {errors.get(symbol, 'no diagnostic report')}")
+            continue
+        lines.append(f"{symbol}:")
+        for layer in report.layers:
+            lines.append(f"  {layer.layer.upper():<12} {layer.status:<24} {layer.summary}")
+    return "\n".join(lines)
 
 
 def build_table(
@@ -197,8 +274,10 @@ def main() -> int:
     parser.add_argument("--atr-period", type=int, default=ATR_PERIOD)
     parser.add_argument("--atr-mult", type=float, default=ATR_MULT,
                         help=f"alert when within this many ATRs of a high/low (default {ATR_MULT:g})")
-    parser.add_argument("--regime-config", default=str(DEFAULT_REGIME_CONFIG),
-                        help="JSON file containing market-regime settings")
+    parser.add_argument("--intelligence-config", default=str(DEFAULT_INTELLIGENCE_CONFIG),
+                        help="JSON file containing all market-intelligence settings")
+    parser.add_argument("--regime-config", default=None,
+                        help=argparse.SUPPRESS)
     parser.add_argument("--no-telegram", action="store_true",
                         help="dry run: print only; nothing is sent and nothing is remembered")
     args = parser.parse_args()
@@ -210,9 +289,18 @@ def main() -> int:
     print(f"[{tf.name}] fetching {len(symbols)} symbols ({tf.period} of {tf.interval} candles)...")
 
     try:
-        regime_config = RegimeConfig.from_json(args.regime_config)
-        results, atrs, skipped, regimes, regime_errors = run_scan_with_regimes(
-            tf, symbols, regime_config, args.atr_period
+        # Keep the older regime-only option working for existing command lines.
+        if args.regime_config:
+            intelligence_config = IntelligenceConfig(
+                regime=RegimeConfig.from_json(args.regime_config)
+            )
+        else:
+            intelligence_config = IntelligenceConfig.from_json(args.intelligence_config)
+        (
+            results, atrs, skipped, regimes, regime_errors,
+            intelligence_reports, intelligence_errors,
+        ) = run_scan_with_intelligence(
+            tf, symbols, intelligence_config, args.atr_period, args.atr_mult
         )
     except FetchError as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -225,8 +313,12 @@ def main() -> int:
         return 1
 
     print(build_table(tf, results, atrs, skipped, regimes=regimes))
-    for symbol, reason in regime_errors.items():
-        print(f"Regime unavailable for {symbol}: {reason}")
+    if args.regime_config:
+        for symbol, reason in regime_errors.items():
+            print(f"Regime unavailable for {symbol}: {reason}")
+    else:
+        print()
+        print(build_intelligence_report(intelligence_reports, intelligence_errors))
 
     # --- decide: who is near a level now, and which of those are NEW?
     now = datetime.now(timezone.utc)
