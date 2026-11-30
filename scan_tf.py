@@ -219,7 +219,7 @@ def build_sma_report(trends: dict[str, SMATrend | None], config: SMAFilterConfig
                 f"SMA{config.fast_period}={fmt(trend.fast_value)} "
                 f"SMA{config.slow_period}={fmt(trend.slow_value)}"
             )
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def build_intelligence_report(
@@ -335,12 +335,14 @@ def main() -> int:
         if args.regime_config:
             # Preserve the previous regime-only command-line behaviour.
             regime_config = RegimeConfig.from_json(args.regime_config)
-            results, atrs, skipped, regimes, regime_errors = run_scan_with_regimes(
-                tf, symbols, regime_config, args.atr_period,
+            (
+                results, atrs, skipped, regimes, regime_errors,
+                intelligence_reports, intelligence_errors, sma_trends,
+            ) = _run_scan(
+                tf, symbols, args.atr_period, fetch_ohlc, regime_config,
                 signal_config=signal_config,
             )
             intelligence_reports, intelligence_errors = {}, {}
-            sma_trends = {r.symbol: None for r in results}
         else:
             intelligence_config = IntelligenceConfig.from_json(args.intelligence_config)
             (
