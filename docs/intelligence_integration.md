@@ -1,7 +1,6 @@
 # Intelligence Integration
 
-The integration layer provides one consolidated result from four independent
-analysis-only engines:
+The integration layer combines four independent analysis-only engines:
 
 1. **Regime** — trend, range, volatility, or transitional classification.
 2. **Structure** — confirmed swings and close-confirmed BOS/CHoCH context.
@@ -9,11 +8,38 @@ analysis-only engines:
 4. **Confirmation** — optional evidence evaluation for a direction explicitly
    supplied by the caller.
 
+## Central configuration
+
+All important engine settings are editable in
+\`config/intelligence.json\`. The file is divided into four sections:
+
+- \`regime\`: OHLC column names, EMA/ADX/ATR periods, trend/range/volatility
+  thresholds, classification switches, and volatility baseline method.
+- \`structure\`: OHLC column names, left/right swing confirmation bars,
+  minimum history, and BOS/CHoCH break buffer.
+- \`liquidity\`: equal-level tolerance, minimum pool touches, and sweep buffer.
+- \`confirmation\`: OHLCV column names, momentum and volume lookbacks,
+  candle/momentum/volume thresholds, score threshold, and evidence switches.
+
+Unknown sections or settings are rejected. Each engine's existing validation
+also runs when the configuration is loaded.
+
+Load the file and pass it to the integration function:
+
+    from intelligence.integration import (
+        IntelligenceConfig,
+        analyze_market_intelligence,
+    )
+
+    config = IntelligenceConfig.from_json("config/intelligence.json")
+    result = analyze_market_intelligence(closed_ohlcv, config=config)
+
+You can also build settings programmatically with
+\`IntelligenceConfig.from_mapping({...})\`.
+
 ## Usage
 
-    from intelligence.integration import analyze_market_intelligence
-
-    result = analyze_market_intelligence(closed_ohlcv)
+    result = analyze_market_intelligence(closed_ohlcv, config=config)
     print(result.regime.regime)
     print(result.structure.latest_event)
     print(result.liquidity.latest_sweep)
@@ -25,31 +51,29 @@ the caller must supply a direction:
     result = analyze_market_intelligence(
         closed_ohlcv,
         direction="BULLISH",
+        config=config,
         timeframe_directions={"4h": "BULLISH", "1d": "BULLISH"},
     )
     print(result.confirmation.confirmed)
     print(result.confirmation.score)
 
-## Configuration
+## Configuration ownership
 
-Pass an IntelligenceConfig containing the existing layer configurations.
-The defaults are the existing defaults of each independent engine:
-
-- regime: RegimeConfig
-- liquidity: LiquidityConfig (includes its StructureConfig)
-- confirmation: ConfirmationConfig
+Structure settings live in the top-level \`structure\` section. Liquidity uses
+those settings when it runs structure analysis, so there is only one source of
+truth for swing and break parameters.
 
 ## Contract and limitations
 
 - Supply one symbol/timeframe of completed candles in chronological order.
 - Regime and liquidity/structure analysis always run.
-- Confirmation runs only when direction="BULLISH" or direction="BEARISH"
+- Confirmation runs only when \`direction="BULLISH"\` or \`direction="BEARISH"\`
   is explicitly supplied. The integration layer never guesses a direction.
 - If confirmation is requested, input must also meet the confirmation engine's
   OHLCV requirements.
-- Structure is reused from the liquidity result, avoiding a duplicate
-  structure calculation with the same configuration.
+- Structure is reused from the liquidity result, avoiding duplicate analysis.
 - The output is a collection of evidence and explanations, not a weighted
   aggregate score or probability.
-- This layer does not create BUY/SELL signals, modify scanning or alert flows,
-  send Telegram messages, or place/cancel orders.
+- Configuration changes analysis behaviour only. They do not create BUY/SELL
+  signals, modify scanning or alert flows, send Telegram messages, or place or
+  cancel orders.
