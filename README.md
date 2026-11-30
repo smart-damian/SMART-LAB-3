@@ -49,6 +49,44 @@ python scan_tf.py 1d
 Local runs keep their memory in the `state/` folder (ignored by git). Delete a file in
 `state/` to make that timeframe "forget" and alert again.
 
+## Configurable moving-average trend filter for BUY/SELL signals
+
+The multi-timeframe signal scanner applies a configurable moving-average trend gate before
+creating Alert 1 signals or counting them toward Alert 2:
+
+- **BUY** is allowed only when the fast moving average is above the slow moving average.
+- **SELL** is allowed only when the fast moving average is below the slow moving average.
+- Equal averages, or insufficient completed-candle history, block both directions.
+- The filter uses completed candles so a still-forming candle cannot flip the trend decision.
+- This gate does not change support/resistance level or ATR calculations.
+
+Supported average types:
+- `SMA`: Simple Moving Average
+- `EMA`: Exponential Moving Average
+- `WMA`: Linearly Weighted Moving Average
+- `RMA`: Wilder's Moving Average (also known as SMMA)
+
+Defaults are **50 SMA / 200 SMA**, enabled. Edit `config/signal.json`:
+
+```json
+{
+  "ma_trend_filter": {
+    "enabled": true,
+    "fast_period": 50,
+    "slow_period": 200,
+    "fast_type": "SMA",
+    "slow_type": "SMA",
+    "close_column": "Close"
+  }
+}
+```
+
+The fast and slow average types are independent. For example, set `fast_type` to `EMA`
+and `slow_type` to `SMA` for a 50 EMA / 200 SMA comparison. Set `enabled` to
+`false` to restore the previous unfiltered signal behavior. You can supply another file
+with `--signal-config path/to/file.json`. The fast period must be smaller than the slow
+period. Both periods are measured in candles of the timeframe being scanned.
+
 ## Intelligence analysis
 
 `scan_tf.py` also prints a per-symbol intelligence report for completed candles:
