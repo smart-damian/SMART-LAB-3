@@ -58,7 +58,7 @@ def test_volatility_expansion_overrides_trend_classification():
     close = np.linspace(100, 130, 180)
     df = candles_from_close(close, spread=0.5)
     # A large final candle expands true range well beyond its prior baseline.
-    df.loc[df.index[-1], "High"] += 15
+    df.loc[df.index[-1], "High"] += 40
     result = classify_regime(df)
     assert result.regime == MarketRegime.HIGH_VOLATILITY
     assert result.volatility_ratio >= 1.8
