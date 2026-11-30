@@ -9,7 +9,7 @@ def frame(high, low, close):
     return pd.DataFrame(
         {"High": high, "Low": low, "Close": close},
         index=pd.date_range("2026-01-01", periods=len(close), freq="h"),
-    )
+    ).astype(float)
 
 
 def cfg(**overrides):
