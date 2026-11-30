@@ -7,6 +7,7 @@ back through its level. This module is informational and never creates trades.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Literal
 
 import pandas as pd
@@ -36,7 +37,7 @@ class LiquidityConfig:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError(f"{name} must be a finite non-negative number")
-            if not pd.notna(value) or value < 0 or value == float("inf"):
+            if not isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be a finite non-negative number")
         if self.equal_level_tolerance_pct >= 1:
             raise ValueError("equal_level_tolerance_pct must be less than 1")
@@ -174,6 +175,8 @@ def analyze_liquidity(
                     preceding_structure_event=preceding,
                 )
             )
+            # A pool is treated as consumed after its first confirmed sweep.
+            break
 
     sweeps.sort(key=lambda event: event.index)
     reason = (
