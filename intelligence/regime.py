@@ -78,6 +78,8 @@ class RegimeConfig:
             raise ValueError("high_volatility_ratio must be greater than 1")
         if self.volatility_baseline_method not in {"median", "mean"}:
             raise ValueError("volatility_baseline_method must be 'median' or 'mean'")
+        if not self.require_ema_alignment and not self.require_slope_confirmation:
+            raise ValueError("at least one of require_ema_alignment or require_slope_confirmation must be enabled")
         for name in ("high_column", "low_column", "close_column"):
             if not isinstance(getattr(self, name), str) or not getattr(self, name).strip():
                 raise ValueError(f"{name} must be a non-empty column name")
