@@ -135,8 +135,10 @@ def _adx(df: pd.DataFrame, period: int) -> pd.Series:
     minus_smoothed = _wilder(minus_dm, period)
     plus_di = 100.0 * plus_smoothed / atr.replace(0, float("nan"))
     minus_di = 100.0 * minus_smoothed / atr.replace(0, float("nan"))
-    denominator = (plus_di + minus_di).replace(0, float("nan"))
-    dx = 100.0 * (plus_di - minus_di).abs() / denominator
+    raw_denominator = plus_di + minus_di
+    dx = 100.0 * (plus_di - minus_di).abs() / raw_denominator.replace(0, float("nan"))
+    # Zero directional movement means DX=0 (a flat market), not missing data.
+    dx = dx.mask(raw_denominator.eq(0), 0.0)
     return _wilder(dx, period)
 
 
