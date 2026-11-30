@@ -38,11 +38,13 @@ from timeframes import ALERT2, TIMEFRAMES, Alert2Setting, Timeframe, get_timefra
 from intelligence.regime import RegimeConfig, RegimeResult, classify_regime
 from intelligence.integration import IntelligenceConfig, analyze_market_intelligence
 from intelligence.diagnostics import IntelligenceDiagnosticReport, build_intelligence_diagnostics
+from signal_filter import SMAFilterConfig, SMATrend, calculate_sma_trend, filter_alerts_by_sma
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_STATE_DIR = BASE_DIR / "state"
 DEFAULT_REGIME_CONFIG = BASE_DIR / "config" / "market_regime.json"
 DEFAULT_INTELLIGENCE_CONFIG = BASE_DIR / "config" / "intelligence.json"
+DEFAULT_SIGNAL_CONFIG = BASE_DIR / "config" / "signal.json"
 
 
 def drop_forming_candle(df, tf: Timeframe, now: datetime | None = None):
@@ -82,6 +84,7 @@ def _run_scan(
     now: datetime | None = None,
     intelligence_config: IntelligenceConfig | None = None,
     atr_mult: float = ATR_MULT,
+    signal_config: SMAFilterConfig | None = None,
 ):
     """Shared scan; optional intelligence analyses only completed candles."""
     raw = fetch(symbols, period=tf.period, interval=tf.interval)
@@ -92,6 +95,7 @@ def _run_scan(
     regime_errors: dict[str, str] = {}
     intelligence_reports: dict[str, IntelligenceDiagnosticReport | None] = {}
     intelligence_errors: dict[str, str] = {}
+    sma_trends: dict[str, SMATrend | None] = {}
 
     for symbol in symbols:
         df = extract_symbol(raw, symbol)
@@ -107,12 +111,20 @@ def _run_scan(
             results.append(level_result)
             atrs[symbol] = atr
 
+            closed_candles = drop_forming_candle(df, tf, now)
+            if signal_config is not None and signal_config.enabled:
+                sma_trends[symbol] = calculate_sma_trend(closed_candles, signal_config)
+
             if intelligence_config is not None:
-                closed = drop_forming_candle(df, tf, now).tail(tf.lookback)
+                closed = closed_candles.tail(tf.lookback)
                 try:
                     # Confirmation evaluates only an unambiguous candidate already
                     # produced by the existing level scanner. It does not create alerts.
                     candidate_alerts = find_alerts(level_result, atr, atr_mult)
+                    if signal_config is not None:
+                        candidate_alerts = filter_alerts_by_sma(
+                            candidate_alerts, sma_trends.get(symbol), signal_config
+                        )
                     direction = _confirmation_direction(candidate_alerts)
                     intelligence_result = analyze_market_intelligence(
                         closed, direction=direction, config=intelligence_config
@@ -127,7 +139,7 @@ def _run_scan(
                     intelligence_reports[symbol] = None
                     intelligence_errors[symbol] = str(exc)
             elif regime_config is not None:
-                closed = drop_forming_candle(df, tf, now).tail(tf.lookback)
+                closed = closed_candles.tail(tf.lookback)
                 try:
                     regimes[symbol] = classify_regime(closed, regime_config)
                 except ValueError as exc:
@@ -139,7 +151,7 @@ def _run_scan(
 
     return (
         results, atrs, skipped, regimes, regime_errors,
-        intelligence_reports, intelligence_errors,
+        intelligence_reports, intelligence_errors, sma_trends,
     )
 
 
@@ -150,7 +162,7 @@ def run_scan(
     fetch: Callable = fetch_ohlc,
 ) -> tuple[list[SymbolLevels], dict[str, float], list[str]]:
     """Backward-compatible scan API used by existing callers and tests."""
-    results, atrs, skipped, _, _, _, _ = _run_scan(tf, symbols, atr_period, fetch)
+    results, atrs, skipped, _, _, _, _, _ = _run_scan(tf, symbols, atr_period, fetch)
     return results, atrs, skipped
 
 
@@ -161,10 +173,12 @@ def run_scan_with_regimes(
     atr_period: int = ATR_PERIOD,
     fetch: Callable = fetch_ohlc,
     now: datetime | None = None,
+    signal_config: SMAFilterConfig | None = None,
 ):
     """Run the normal scan and attach analysis from completed candles only."""
-    results, atrs, skipped, regimes, regime_errors, _, _ = _run_scan(
-        tf, symbols, atr_period, fetch, regime_config, now
+    results, atrs, skipped, regimes, regime_errors, _, _, _ = _run_scan(
+        tf, symbols, atr_period, fetch, regime_config, now,
+        signal_config=signal_config,
     )
     return results, atrs, skipped, regimes, regime_errors
 
@@ -177,12 +191,35 @@ def run_scan_with_intelligence(
     atr_mult: float = ATR_MULT,
     fetch: Callable = fetch_ohlc,
     now: datetime | None = None,
+    signal_config: SMAFilterConfig | None = None,
 ):
     """Run the normal scan plus analysis-only intelligence on completed candles."""
     return _run_scan(
         tf, symbols, atr_period, fetch,
         now=now, intelligence_config=intelligence_config, atr_mult=atr_mult,
+        signal_config=signal_config,
     )
+
+
+def build_sma_report(trends: dict[str, SMATrend | None], config: SMAFilterConfig) -> str:
+    """Show the moving-average gate and its per-symbol direction."""
+    if not config.enabled:
+        return "SMA TREND FILTER: DISABLED"
+    lines = [
+        f"SMA TREND FILTER (enabled; BUY requires SMA{config.fast_period} > SMA{config.slow_period}; "
+        f"SELL requires SMA{config.fast_period} < SMA{config.slow_period})"
+    ]
+    for symbol in sorted(trends):
+        trend = trends[symbol]
+        if trend is None:
+            lines.append(f"  {symbol:<10} UNAVAILABLE (need at least {config.slow_period} completed candles)")
+        else:
+            lines.append(
+                f"  {symbol:<10} {trend.direction:<8} "
+                f"SMA{config.fast_period}={fmt(trend.fast_value)} "
+                f"SMA{config.slow_period}={fmt(trend.slow_value)}"
+            )
+    return "\\n".join(lines)
 
 
 def build_intelligence_report(
@@ -279,6 +316,8 @@ def main() -> int:
                         help=f"alert when within this many ATRs of a high/low (default {ATR_MULT:g})")
     parser.add_argument("--intelligence-config", default=str(DEFAULT_INTELLIGENCE_CONFIG),
                         help="JSON file containing all market-intelligence settings")
+    parser.add_argument("--signal-config", default=str(DEFAULT_SIGNAL_CONFIG),
+                        help="JSON file containing the configurable SMA trend filter")
     parser.add_argument("--regime-config", default=None,
                         help=argparse.SUPPRESS)
     parser.add_argument("--no-telegram", action="store_true",
@@ -292,20 +331,24 @@ def main() -> int:
     print(f"[{tf.name}] fetching {len(symbols)} symbols ({tf.period} of {tf.interval} candles)...")
 
     try:
+        signal_config = SMAFilterConfig.from_json(args.signal_config)
         if args.regime_config:
             # Preserve the previous regime-only command-line behaviour.
             regime_config = RegimeConfig.from_json(args.regime_config)
             results, atrs, skipped, regimes, regime_errors = run_scan_with_regimes(
-                tf, symbols, regime_config, args.atr_period
+                tf, symbols, regime_config, args.atr_period,
+                signal_config=signal_config,
             )
             intelligence_reports, intelligence_errors = {}, {}
+            sma_trends = {r.symbol: None for r in results}
         else:
             intelligence_config = IntelligenceConfig.from_json(args.intelligence_config)
             (
                 results, atrs, skipped, regimes, regime_errors,
-                intelligence_reports, intelligence_errors,
+                intelligence_reports, intelligence_errors, sma_trends,
             ) = run_scan_with_intelligence(
-                tf, symbols, intelligence_config, args.atr_period, args.atr_mult
+                tf, symbols, intelligence_config, args.atr_period, args.atr_mult,
+                signal_config=signal_config,
             )
     except FetchError as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -318,6 +361,8 @@ def main() -> int:
         return 1
 
     print(build_table(tf, results, atrs, skipped, regimes=regimes))
+    print()
+    print(build_sma_report(sma_trends, signal_config))
     if args.regime_config:
         for symbol, reason in regime_errors.items():
             print(f"Regime unavailable for {symbol}: {reason}")
@@ -327,7 +372,15 @@ def main() -> int:
 
     # --- decide: who is near a level now, and which of those are NEW?
     now = datetime.now(timezone.utc)
-    alerts_now = [a for r in results for a in find_alerts(r, atrs[r.symbol], args.atr_mult)]
+    alerts_now = [
+        alert
+        for result in results
+        for alert in filter_alerts_by_sma(
+            find_alerts(result, atrs[result.symbol], args.atr_mult),
+            sma_trends.get(result.symbol),
+            signal_config,
+        )
+    ]
     own_path = state_path(args.state_dir, tf.name)
     partners = {}
     if tf.name == ALERT2.base:  # only the fastest Alert 2 timeframe evaluates it
