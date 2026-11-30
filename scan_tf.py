@@ -13,9 +13,9 @@ Two alerts (rules live in alerts.py):
                               which timeframes agree. Evaluated by the fastest watched timeframe.
 
 Design: GitHub Actions starts this script once per schedule tick with ONE
-timeframe. The run is: fetch -> calculate -> print intelligence analysis ->
-decide (plan_alerts) -> send -> remember. Intelligence output is informational
-and does not change the established alert flow.
+timeframe. The run is: fetch -> calculate -> apply the configured SMA trend gate
+to BUY/SELL candidates -> print intelligence analysis -> decide -> send -> remember.
+Intelligence output is informational; the SMA gate is the only new signal rule.
 """
 from __future__ import annotations
 
@@ -356,7 +356,7 @@ def main() -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     except (OSError, ValueError) as exc:
-        print(f"Intelligence configuration error: {exc}", file=sys.stderr)
+        print(f"Configuration error: {exc}", file=sys.stderr)
         return 1
     if not results:
         print("Error: no symbol produced usable data.", file=sys.stderr)
