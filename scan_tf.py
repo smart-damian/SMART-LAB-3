@@ -22,6 +22,8 @@ import argparse
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+import pandas as pd
 from typing import Callable
 
 from alerts import (ATR_MULT, ATR_PERIOD, Alert, Confluence, compute_atr,
