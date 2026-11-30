@@ -83,10 +83,10 @@ def test_wick_through_without_close_back_inside_is_not_sweep():
 
 def test_pool_cannot_be_swept_before_all_touches_are_confirmed():
     candles = equal_highs_frame()
-    candles.loc[candles.index[5], "High"] = 16.0
-    candles.loc[candles.index[5], "Close"] = 14.0
+    candles.loc[candles.index[4], "High"] = 16.0
+    candles.loc[candles.index[4], "Close"] = 14.0
     result = analyze_liquidity(candles, cfg())
-    assert not any(event.index == 5 for event in result.sweeps)
+    assert not any(event.index == 4 for event in result.sweeps)
 
 
 def test_sweep_buffer_requires_deeper_wick():
