@@ -33,6 +33,7 @@ python scan_tf.py 1h --no-telegram        # DRY RUN: print only, nothing sent, n
 python scan_tf.py 15m                     # real run: alerts Telegram if there is something new
 python scan_tf.py 1h --atr-mult 3         # signal within 3 ATR instead of 2
 python scan_tf.py 1h --atr-period 50      # different ATR smoothing (default 100)
+python scan_tf.py 1h --intelligence-config config/intelligence.json
 python main.py scan                       # original daily scan + SQLite
 python -m pytest -v                       # tests (no internet needed)
 ```
@@ -47,6 +48,20 @@ python scan_tf.py 1d
 
 Local runs keep their memory in the `state/` folder (ignored by git). Delete a file in
 `state/` to make that timeframe "forget" and alert again.
+
+## Intelligence analysis
+
+`scan_tf.py` also prints a per-symbol intelligence report for completed candles:
+market regime, market structure, liquidity pools/sweeps, and directional confirmation
+when an existing level candidate supplies one unambiguous direction. Settings come from
+`config/intelligence.json` and can be changed without editing Python code.
+
+This report is informational only. It does not change the existing level calculations,
+BUY/SELL alert rules, Telegram messages, or alert memory. If there is no single existing
+BUY or SELL candidate, confirmation is marked `NOT_REQUESTED`. If intelligence analysis
+fails for a symbol, the normal level scan still continues.
+
+See [Scanner Intelligence](docs/scanner_intelligence.md) for the output and status meanings.
 
 ## The rules
 
