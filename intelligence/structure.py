@@ -7,8 +7,10 @@ swing level. This module is informational and never creates trade signals.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import Literal
 
+import numpy as np
 import pandas as pd
 
 
@@ -36,8 +38,8 @@ class StructureConfig:
                 raise ValueError(f"{name} must be a positive integer")
         if self.min_bars < self.left_bars + self.right_bars + 1:
             raise ValueError("min_bars must fit the swing confirmation window")
-        if self.break_buffer < 0:
-            raise ValueError("break_buffer cannot be negative")
+        if not isfinite(self.break_buffer) or self.break_buffer < 0:
+            raise ValueError("break_buffer must be finite and non-negative")
         for name in ("high_column", "low_column", "close_column"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
@@ -77,12 +79,12 @@ class StructureResult:
 
 
 def _validate_candles(df: pd.DataFrame, config: StructureConfig) -> pd.DataFrame:
+    if not isinstance(df, pd.DataFrame):
+        raise ValueError("candles must be a pandas DataFrame")
     columns = [config.high_column, config.low_column, config.close_column]
     missing = set(columns) - set(df.columns)
     if missing:
         raise ValueError(f"missing OHLC columns: {sorted(missing)}")
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("candles must be a pandas DataFrame")
 
     data = df[columns].copy()
     if len(data) < config.min_bars:
@@ -92,7 +94,7 @@ def _validate_candles(df: pd.DataFrame, config: StructureConfig) -> pd.DataFrame
     data = data.apply(pd.to_numeric, errors="coerce")
     if data.isna().any().any():
         raise ValueError("OHLC data must contain finite numeric values")
-    if not data.map(lambda value: pd.notna(value) and abs(value) != float("inf")).all().all():
+    if not np.isfinite(data.to_numpy(dtype=float)).all():
         raise ValueError("OHLC data must contain finite numeric values")
     high, low, close = (
         data[config.high_column],
