@@ -110,7 +110,7 @@ def _group_levels(points, side: LiquiditySide, config: LiquidityConfig) -> list[
                 lower_bound=lower,
                 upper_bound=upper,
                 touches=len(group),
-                swing_indices=tuple(point.index for point in group),
+                swing_indices=tuple(sorted(point.index for point in group)),
                 confirmed_at=max(point.confirmed_at for point in group),
             )
         )
