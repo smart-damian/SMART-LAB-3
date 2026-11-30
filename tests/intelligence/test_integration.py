@@ -44,7 +44,7 @@ def test_runs_regime_and_liquidity_and_reuses_structure(monkeypatch):
 
 
 def test_runs_confirmation_only_for_explicit_direction(monkeypatch):
-    expected = object()
+    expected = type("FakeConfirmation", (), {"reason": "confirmation evaluated"})()
     seen = {}
 
     monkeypatch.setattr(integration, "classify_regime", lambda *args: FakeRegime())
