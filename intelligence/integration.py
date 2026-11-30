@@ -5,8 +5,10 @@ integration layer never infers a trade direction or creates execution signals.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Literal, Mapping
+import json
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any, Literal, Mapping
 
 import pandas as pd
 
@@ -17,7 +19,7 @@ from intelligence.confirmation import (
 )
 from intelligence.liquidity import LiquidityConfig, LiquidityResult, analyze_liquidity
 from intelligence.regime import RegimeConfig, RegimeResult, classify_regime
-from intelligence.structure import StructureResult
+from intelligence.structure import StructureConfig, StructureResult
 
 RequestedDirection = Literal["BULLISH", "BEARISH"]
 
@@ -29,6 +31,59 @@ class IntelligenceConfig:
     regime: RegimeConfig = field(default_factory=RegimeConfig)
     liquidity: LiquidityConfig = field(default_factory=LiquidityConfig)
     confirmation: ConfirmationConfig = field(default_factory=ConfirmationConfig)
+
+    @classmethod
+    def from_mapping(cls, values: Mapping[str, Any]) -> "IntelligenceConfig":
+        """Build the complete configuration from strict nested mappings."""
+        if not isinstance(values, Mapping):
+            raise ValueError("intelligence configuration must be an object")
+        allowed = {"regime", "structure", "liquidity", "confirmation"}
+        unknown = set(values) - allowed
+        if unknown:
+            raise ValueError(f"unknown intelligence configuration sections: {sorted(unknown)}")
+
+        def section(name: str) -> dict[str, Any]:
+            value = values.get(name, {})
+            if not isinstance(value, Mapping):
+                raise ValueError(f"{name} configuration must be an object")
+            return dict(value)
+
+        def build(config_type, settings):
+            allowed_fields = {item.name for item in fields(config_type)}
+            unknown_fields = set(settings) - allowed_fields
+            if unknown_fields:
+                raise ValueError(
+                    f"unknown {config_type.__name__} settings: {sorted(unknown_fields)}"
+                )
+            return config_type(**settings)
+
+        structure = build(StructureConfig, section("structure"))
+        liquidity_values = section("liquidity")
+        if "structure" in liquidity_values:
+            raise ValueError(
+                "put structure settings in the top-level 'structure' section"
+            )
+        liquidity = build(LiquidityConfig, liquidity_values)
+        liquidity = LiquidityConfig(
+            structure=structure,
+            equal_level_tolerance_pct=liquidity.equal_level_tolerance_pct,
+            min_touches=liquidity.min_touches,
+            sweep_buffer_pct=liquidity.sweep_buffer_pct,
+        )
+        return cls(
+            regime=build(RegimeConfig, section("regime")),
+            liquidity=liquidity,
+            confirmation=build(ConfirmationConfig, section("confirmation")),
+        )
+
+    @classmethod
+    def from_json(cls, path: str | Path) -> "IntelligenceConfig":
+        """Load and validate all intelligence settings from a JSON file."""
+        with Path(path).open("r", encoding="utf-8") as handle:
+            values = json.load(handle)
+        if not isinstance(values, dict):
+            raise ValueError("intelligence config JSON must contain an object")
+        return cls.from_mapping(values)
 
 
 @dataclass(frozen=True)
