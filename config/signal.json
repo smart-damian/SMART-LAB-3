@@ -1,8 +1,10 @@
 {
-  "sma_trend_filter": {
+  "ma_trend_filter": {
     "enabled": true,
     "fast_period": 50,
     "slow_period": 200,
+    "fast_type": "SMA",
+    "slow_type": "SMA",
     "close_column": "Close"
   }
 }
