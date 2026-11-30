@@ -38,8 +38,13 @@ class StructureConfig:
                 raise ValueError(f"{name} must be a positive integer")
         if self.min_bars < self.left_bars + self.right_bars + 1:
             raise ValueError("min_bars must fit the swing confirmation window")
-        if not isfinite(self.break_buffer) or self.break_buffer < 0:
-            raise ValueError("break_buffer must be finite and non-negative")
+        if (
+            isinstance(self.break_buffer, bool)
+            or not isinstance(self.break_buffer, (int, float))
+            or not isfinite(self.break_buffer)
+            or self.break_buffer < 0
+        ):
+            raise ValueError("break_buffer must be a finite, non-negative number")
         for name in ("high_column", "low_column", "close_column"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
