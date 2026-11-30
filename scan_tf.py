@@ -204,10 +204,11 @@ def run_scan_with_intelligence(
 def build_sma_report(trends: dict[str, SMATrend | None], config: SMAFilterConfig) -> str:
     """Show the moving-average gate and its per-symbol direction."""
     if not config.enabled:
-        return "SMA TREND FILTER: DISABLED"
+        return "MOVING-AVERAGE TREND FILTER: DISABLED"
     lines = [
-        f"SMA TREND FILTER (enabled; BUY requires SMA{config.fast_period} > SMA{config.slow_period}; "
-        f"SELL requires SMA{config.fast_period} < SMA{config.slow_period})"
+        f"MA TREND FILTER (enabled; BUY requires {config.fast_type}{config.fast_period} > "
+        f"{config.slow_type}{config.slow_period}; SELL requires {config.fast_type}{config.fast_period} "
+        f"< {config.slow_type}{config.slow_period})"
     ]
     for symbol in sorted(trends):
         trend = trends[symbol]
@@ -216,8 +217,8 @@ def build_sma_report(trends: dict[str, SMATrend | None], config: SMAFilterConfig
         else:
             lines.append(
                 f"  {symbol:<10} {trend.direction:<8} "
-                f"SMA{config.fast_period}={fmt(trend.fast_value)} "
-                f"SMA{config.slow_period}={fmt(trend.slow_value)}"
+                f"{config.fast_type}{config.fast_period}={fmt(trend.fast_value)} "
+                f"{config.slow_type}{config.slow_period}={fmt(trend.slow_value)}"
             )
     return "\n".join(lines)
 
