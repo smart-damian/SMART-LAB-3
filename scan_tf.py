@@ -292,19 +292,21 @@ def main() -> int:
     print(f"[{tf.name}] fetching {len(symbols)} symbols ({tf.period} of {tf.interval} candles)...")
 
     try:
-        # Keep the older regime-only option working for existing command lines.
         if args.regime_config:
-            intelligence_config = IntelligenceConfig(
-                regime=RegimeConfig.from_json(args.regime_config)
+            # Preserve the previous regime-only command-line behaviour.
+            regime_config = RegimeConfig.from_json(args.regime_config)
+            results, atrs, skipped, regimes, regime_errors = run_scan_with_regimes(
+                tf, symbols, regime_config, args.atr_period
             )
+            intelligence_reports, intelligence_errors = {}, {}
         else:
             intelligence_config = IntelligenceConfig.from_json(args.intelligence_config)
-        (
-            results, atrs, skipped, regimes, regime_errors,
-            intelligence_reports, intelligence_errors,
-        ) = run_scan_with_intelligence(
-            tf, symbols, intelligence_config, args.atr_period, args.atr_mult
-        )
+            (
+                results, atrs, skipped, regimes, regime_errors,
+                intelligence_reports, intelligence_errors,
+            ) = run_scan_with_intelligence(
+                tf, symbols, intelligence_config, args.atr_period, args.atr_mult
+            )
     except FetchError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
