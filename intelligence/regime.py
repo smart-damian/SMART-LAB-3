@@ -76,22 +76,34 @@ def _validate_ohlc(df: pd.DataFrame, config: RegimeConfig) -> pd.DataFrame:
         )
     if (clean["High"] < clean["Low"]).any():
         raise ValueError("found candle with High below Low")
+    if ((clean["Close"] > clean["High"]) | (clean["Close"] < clean["Low"])).any():
+        raise ValueError("Close must be between High and Low")
     if (clean[["High", "Low", "Close"]] <= 0).any().any():
         raise ValueError("OHLC prices must be positive")
     return clean.astype(float)
 
 
 def _wilder(series: pd.Series, period: int) -> pd.Series:
-    """Wilder moving average, seeded with the first full-period simple mean."""
+    """Wilder moving average, seeded by the first full window of valid values."""
     values = series.to_numpy(dtype=float)
     out = [float("nan")] * len(values)
-    if len(values) < period:
+    seed_end = None
+    for end in range(period - 1, len(values)):
+        window = values[end - period + 1:end + 1]
+        if all(pd.notna(value) for value in window):
+            seed_end = end
+            break
+    if seed_end is None:
         return pd.Series(out, index=series.index, dtype=float)
-    seed = sum(values[:period]) / period
-    out[period - 1] = seed
-    previous = seed
-    for i in range(period, len(values)):
-        previous = (previous * (period - 1) + values[i]) / period
+
+    seed_start = seed_end - period + 1
+    previous = sum(values[seed_start:seed_end + 1]) / period
+    out[seed_end] = previous
+    for i in range(seed_end + 1, len(values)):
+        value = values[i]
+        if pd.isna(value):
+            continue
+        previous = (previous * (period - 1) + value) / period
         out[i] = previous
     return pd.Series(out, index=series.index, dtype=float)
 
@@ -141,8 +153,7 @@ def classify_regime(
     close = data["Close"]
     ema_fast = close.ewm(span=config.fast_ema, adjust=False).mean()
     ema_slow = close.ewm(span=config.slow_ema, adjust=False).mean()
-    tr = _true_range(data)
-    atr_series = _wilder(tr, config.adx_period)
+    atr_series = _wilder(_true_range(data), config.adx_period)
     adx_series = _adx(data, config.adx_period)
 
     latest_atr = float(atr_series.iloc[-1])
