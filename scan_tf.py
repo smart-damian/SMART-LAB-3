@@ -13,8 +13,9 @@ Two alerts (rules live in alerts.py):
                               which timeframes agree. Evaluated by the fastest watched timeframe.
 
 Design: GitHub Actions starts this script once per schedule tick with ONE
-timeframe. The run is: fetch -> calculate -> decide (plan_alerts) -> send ->
-remember. The full table is always printed (visible in the Actions log).
+timeframe. The run is: fetch -> calculate -> print intelligence analysis ->
+decide (plan_alerts) -> send -> remember. Intelligence output is informational
+and does not change the established alert flow.
 """
 from __future__ import annotations
 
@@ -266,7 +267,9 @@ def build_confluence_message(confluences: list[Confluence], mult: float,
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Scan one timeframe; alert Telegram on new signals.")
+    parser = argparse.ArgumentParser(
+        description="Scan one timeframe, print intelligence analysis, and alert Telegram on new signals."
+    )
     parser.add_argument("timeframe", choices=list(TIMEFRAMES))
     parser.add_argument("--symbols-file", default=str(DEFAULT_SYMBOLS))
     parser.add_argument("--state-dir", default=str(DEFAULT_STATE_DIR),
@@ -306,7 +309,7 @@ def main() -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     except (OSError, ValueError) as exc:
-        print(f"Regime configuration error: {exc}", file=sys.stderr)
+        print(f"Intelligence configuration error: {exc}", file=sys.stderr)
         return 1
     if not results:
         print("Error: no symbol produced usable data.", file=sys.stderr)
