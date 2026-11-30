@@ -63,6 +63,8 @@ def analyze_market_intelligence(
         raise ValueError("direction must be BULLISH, BEARISH, or None")
     if not isinstance(config, IntelligenceConfig):
         raise ValueError("config must be an IntelligenceConfig")
+    if direction is None and timeframe_directions is not None:
+        raise ValueError("timeframe_directions requires an explicit direction")
 
     regime = classify_regime(candles, config.regime)
     liquidity = analyze_liquidity(candles, config.liquidity)
@@ -78,9 +80,6 @@ def analyze_market_intelligence(
             config=config.confirmation,
             timeframe_directions=timeframe_directions,
         )
-    elif timeframe_directions is not None:
-        raise ValueError("timeframe_directions requires an explicit direction")
-
     observations = (
         f"Regime: {regime.regime.value} — {regime.reason}",
         f"Structure: {structure.direction} — {structure.reason}",
