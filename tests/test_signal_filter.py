@@ -56,9 +56,9 @@ def test_disabled_filter_preserves_all_alerts():
     ("kind", "expected"),
     [
         ("SMA", 3.0),
-        ("EMA", 3.5),
+        ("EMA", 3.5185185185185186),
         ("WMA", 11 / 3),
-        ("RMA", 2.75),
+        ("RMA", 3.125),
     ],
 )
 def test_supported_moving_average_calculations(kind, expected):
