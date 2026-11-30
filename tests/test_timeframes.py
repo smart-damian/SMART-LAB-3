@@ -200,9 +200,9 @@ def test_regime_analysis_is_attached_without_changing_normal_scan_results():
 
 def test_regime_unavailable_does_not_remove_a_valid_level_scan():
     tf = get_timeframe("1d")
-    # One closed candle is insufficient for the regime model, but the existing
-    # level scan remains valid and is still returned.
-    short_df = _flat_candles(rows=10)
+    # The configured regime history is longer than the available data, while
+    # the existing ATR and level calculations still have enough candles.
+    short_df = _flat_candles(rows=110)
     cols = pd.MultiIndex.from_product([["GOOD"], ["High", "Low", "Close"]])
     short_df.columns = cols
 
@@ -210,7 +210,7 @@ def test_regime_unavailable_does_not_remove_a_valid_level_scan():
         return short_df
 
     results, atrs, skipped, regimes, errors = scan_tf.run_scan_with_regimes(
-        tf, ["GOOD"], RegimeConfig(), fetch=short_fetch,
+        tf, ["GOOD"], RegimeConfig(min_bars=140), fetch=short_fetch,
         now=datetime(2027, 1, 1, tzinfo=timezone.utc)
     )
     assert [result.symbol for result in results] == ["GOOD"]
