@@ -34,6 +34,8 @@ class SMAFilterConfig:
                 data = json.load(handle)
         except (OSError, json.JSONDecodeError) as exc:
             raise ValueError(f"cannot load signal configuration: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError("signal config must be a JSON object")
         section = data.get("sma_trend_filter")
         if not isinstance(section, dict):
             raise ValueError("signal config must contain a sma_trend_filter object")
