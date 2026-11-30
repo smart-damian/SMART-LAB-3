@@ -1,0 +1,22 @@
+{
+  "high_column": "High",
+  "low_column": "Low",
+  "close_column": "Close",
+  "fast_ema": 20,
+  "slow_ema": 50,
+  "adx_period": 14,
+  "slope_lookback": 5,
+  "volatility_baseline": 50,
+  "min_bars": 80,
+  "trend_adx": 22.0,
+  "range_adx": 18.0,
+  "high_volatility_ratio": 1.8,
+  "ema_adjust": false,
+  "volatility_detection_enabled": true,
+  "volatility_has_priority": true,
+  "ranging_detection_enabled": true,
+  "trend_detection_enabled": true,
+  "require_ema_alignment": true,
+  "require_slope_confirmation": true,
+  "volatility_baseline_method": "median"
+}

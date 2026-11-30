@@ -10,6 +10,7 @@ import pytest
 import notifier
 import scan_tf
 from alerts import SELL, Alert, Confluence
+from intelligence.regime import MarketRegime, RegimeConfig
 from timeframes import (ALERT2, LOOKBACK, TIMEFRAMES, Alert2Setting, get_timeframe,
                         resample_ohlc)
 
@@ -160,3 +161,59 @@ def test_confluence_message_follows_a_custom_setting():
     setting = Alert2Setting(("1h", "4h", "1d"), min_agree=3)
     msg = scan_tf.build_confluence_message([conf], 2.0, now=_now(), setting=setting)
     assert msg.startswith("ALERT 2 (MULTI-TIMEFRAME)  3+ of 3 agree")
+
+
+
+def test_drop_forming_intraday_candle():
+    tf = get_timeframe("5m")
+    idx = pd.date_range("2026-10-26 10:00", periods=3, freq="5min", tz="UTC")
+    df = pd.DataFrame({"Close": [1.0, 2.0, 3.0]}, index=idx)
+    now = datetime(2026, 10, 26, 10, 12, tzinfo=timezone.utc)
+    closed = scan_tf.drop_forming_candle(df, tf, now)
+    assert list(closed["Close"]) == [1.0, 2.0]
+
+
+def test_drop_forming_daily_candle():
+    tf = get_timeframe("1d")
+    idx = pd.date_range("2026-10-24", periods=3, freq="1D")
+    df = pd.DataFrame({"Close": [1.0, 2.0, 3.0]}, index=idx)
+    now = datetime(2026, 10, 26, 14, 5, tzinfo=timezone.utc)
+    closed = scan_tf.drop_forming_candle(df, tf, now)
+    assert list(closed["Close"]) == [1.0, 2.0]
+
+
+def test_regime_analysis_is_attached_without_changing_normal_scan_results():
+    tf = get_timeframe("1d")
+    now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    config = RegimeConfig()
+    results, atrs, skipped, regimes, errors = scan_tf.run_scan_with_regimes(
+        tf, ["GOOD", "BAD"], config, fetch=_fake_fetch, now=now
+    )
+    assert [result.symbol for result in results] == ["GOOD"]
+    assert skipped == ["BAD"]
+    assert regimes["GOOD"].regime is MarketRegime.RANGING
+    assert errors == {}
+    table = scan_tf.build_table(tf, results, atrs, skipped, now=now, regimes=regimes)
+    assert "RANGING" in table
+    assert "ADX" in table and "ATRx" in table
+
+
+def test_regime_unavailable_does_not_remove_a_valid_level_scan():
+    tf = get_timeframe("1d")
+    # The configured regime history is longer than the available data, while
+    # the existing ATR and level calculations still have enough candles.
+    short_df = _flat_candles(rows=110)
+    cols = pd.MultiIndex.from_product([["GOOD"], ["High", "Low", "Close"]])
+    short_df.columns = cols
+
+    def short_fetch(symbols, period, interval):
+        return short_df
+
+    results, atrs, skipped, regimes, errors = scan_tf.run_scan_with_regimes(
+        tf, ["GOOD"], RegimeConfig(min_bars=140), fetch=short_fetch,
+        now=datetime(2027, 1, 1, tzinfo=timezone.utc)
+    )
+    assert [result.symbol for result in results] == ["GOOD"]
+    assert skipped == []
+    assert regimes["GOOD"] is None
+    assert "need at least" in errors["GOOD"]

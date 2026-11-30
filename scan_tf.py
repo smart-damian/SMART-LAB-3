@@ -24,6 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+import pandas as pd
+
 from alerts import (ATR_MULT, ATR_PERIOD, Alert, Confluence, compute_atr,
                     find_alerts, plan_alerts)
 from fetcher import FetchError, extract_symbol, fetch_ohlc
@@ -32,22 +34,47 @@ from main import DEFAULT_SYMBOLS, fmt, load_symbols
 from notifier import NotifyError, send_telegram
 from state import load_state, save_state, state_path
 from timeframes import ALERT2, TIMEFRAMES, Alert2Setting, Timeframe, get_timeframe, resample_ohlc
+from intelligence.regime import RegimeConfig, RegimeResult, classify_regime
 
-DEFAULT_STATE_DIR = Path(__file__).resolve().parent / "state"
+BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_STATE_DIR = BASE_DIR / "state"
+DEFAULT_REGIME_CONFIG = BASE_DIR / "config" / "market_regime.json"
 
 
-def run_scan(tf: Timeframe, symbols: list[str], atr_period: int = ATR_PERIOD,
-             fetch: Callable = fetch_ohlc) -> tuple[list[SymbolLevels], dict[str, float], list[str]]:
-    """Fetch and analyse every symbol for one timeframe.
+def drop_forming_candle(df, tf: Timeframe, now: datetime | None = None):
+    """Return candles known to be complete at the supplied time."""
+    if df.empty:
+        return df
+    current = pd.Timestamp(now or datetime.now(timezone.utc))
+    last = pd.Timestamp(df.index[-1])
+    if tf.minutes >= 1440:
+        # A daily bar dated today may still be updating on its exchange.
+        return df.iloc[:-1] if last.date() >= current.date() else df
+    if last.tzinfo is None:
+        last = last.tz_localize("UTC")
+    if current.tzinfo is None:
+        current = current.tz_localize("UTC")
+    else:
+        current = current.tz_convert(last.tzinfo)
+    return df.iloc[:-1] if last + pd.Timedelta(minutes=tf.minutes) > current else df
 
-    Returns (levels, atr per symbol, skipped symbols).
-    `fetch` is a parameter so tests can pass a fake downloader instead of
-    hitting the internet (dependency injection: pass in what a function needs).
-    """
+
+def _run_scan(
+    tf: Timeframe,
+    symbols: list[str],
+    atr_period: int = ATR_PERIOD,
+    fetch: Callable = fetch_ohlc,
+    regime_config: RegimeConfig | None = None,
+    now: datetime | None = None,
+):
+    """Shared scan implementation; regime analysis is optional and isolated."""
     raw = fetch(symbols, period=tf.period, interval=tf.interval)
     results: list[SymbolLevels] = []
     atrs: dict[str, float] = {}
     skipped: list[str] = []
+    regimes: dict[str, RegimeResult | None] = {}
+    regime_errors: dict[str, str] = {}
+
     for symbol in symbols:
         df = extract_symbol(raw, symbol)
         try:
@@ -55,27 +82,74 @@ def run_scan(tf: Timeframe, symbols: list[str], atr_period: int = ATR_PERIOD,
                 raise ValueError("no data")
             if tf.resample_to:
                 df = resample_ohlc(df, tf.resample_to)
-            # ATR uses the same newest-`lookback` candles as the levels, so
-            # both numbers describe the same stretch of market.
+
+            # Keep the established level and ATR calculations unchanged.
             atr = compute_atr(df.tail(tf.lookback), atr_period)
             results.append(analyze(symbol, df, tf.lookback))
             atrs[symbol] = atr
+
+            if regime_config is not None:
+                closed = drop_forming_candle(df, tf, now).tail(tf.lookback)
+                try:
+                    regimes[symbol] = classify_regime(closed, regime_config)
+                except ValueError as exc:
+                    # Missing regime history must not suppress a normal scan result.
+                    regimes[symbol] = None
+                    regime_errors[symbol] = str(exc)
         except ValueError:
-            skipped.append(symbol)  # one bad ticker must not stop the others
+            skipped.append(symbol)
+
+    return results, atrs, skipped, regimes, regime_errors
+
+
+def run_scan(
+    tf: Timeframe,
+    symbols: list[str],
+    atr_period: int = ATR_PERIOD,
+    fetch: Callable = fetch_ohlc,
+) -> tuple[list[SymbolLevels], dict[str, float], list[str]]:
+    """Backward-compatible scan API used by existing callers and tests."""
+    results, atrs, skipped, _, _ = _run_scan(tf, symbols, atr_period, fetch)
     return results, atrs, skipped
 
 
-def build_table(tf: Timeframe, results: list[SymbolLevels], atrs: dict[str, float],
-                skipped: list[str], now: datetime | None = None) -> str:
-    """Full table for the console / Actions log."""
+def run_scan_with_regimes(
+    tf: Timeframe,
+    symbols: list[str],
+    regime_config: RegimeConfig,
+    atr_period: int = ATR_PERIOD,
+    fetch: Callable = fetch_ohlc,
+    now: datetime | None = None,
+):
+    """Run the normal scan and attach analysis from completed candles only."""
+    return _run_scan(tf, symbols, atr_period, fetch, regime_config, now)
+
+
+def build_table(
+    tf: Timeframe,
+    results: list[SymbolLevels],
+    atrs: dict[str, float],
+    skipped: list[str],
+    now: datetime | None = None,
+    regimes: dict[str, RegimeResult | None] | None = None,
+) -> str:
+    """Full scan table; regime columns appear only when analysis is requested."""
     now = now or datetime.now(timezone.utc)
-    lines = [
-        f"LEVELS {tf.name}  {now:%Y-%m-%d %H:%M} UTC",
-        f"{'SYMBOL':<9}{'HIGH':>11}{'LOW':>11}{'LAST':>11}{'ATR':>11}",
-    ]
+    header = f"{'SYMBOL':<9}{'HIGH':>11}{'LOW':>11}{'LAST':>11}{'ATR':>11}"
+    if regimes is not None:
+        header += f"{'REGIME':>21}{'ADX':>8}{'ATRx':>8}"
+    lines = [f"LEVELS {tf.name}  {now:%Y-%m-%d %H:%M} UTC", header]
     for r in results:
-        lines.append(f"{r.symbol:<9}{fmt(r.high):>11}{fmt(r.low):>11}"
-                     f"{fmt(r.last_close):>11}{fmt(atrs[r.symbol]):>11}")
+        line = (f"{r.symbol:<9}{fmt(r.high):>11}{fmt(r.low):>11}"
+                f"{fmt(r.last_close):>11}{fmt(atrs[r.symbol]):>11}")
+        if regimes is not None:
+            regime = regimes.get(r.symbol)
+            if regime is None:
+                line += f"{'UNAVAILABLE':>21}{'-':>8}{'-':>8}"
+            else:
+                line += (f"{regime.regime.value:>21}{regime.adx:>8.1f}"
+                         f"{regime.volatility_ratio:>8.2f}")
+        lines.append(line)
     if skipped:
         lines.append(f"skipped: {', '.join(skipped)}")
     return "\n".join(lines)
@@ -123,6 +197,8 @@ def main() -> int:
     parser.add_argument("--atr-period", type=int, default=ATR_PERIOD)
     parser.add_argument("--atr-mult", type=float, default=ATR_MULT,
                         help=f"alert when within this many ATRs of a high/low (default {ATR_MULT:g})")
+    parser.add_argument("--regime-config", default=str(DEFAULT_REGIME_CONFIG),
+                        help="JSON file containing market-regime settings")
     parser.add_argument("--no-telegram", action="store_true",
                         help="dry run: print only; nothing is sent and nothing is remembered")
     args = parser.parse_args()
@@ -134,16 +210,23 @@ def main() -> int:
     print(f"[{tf.name}] fetching {len(symbols)} symbols ({tf.period} of {tf.interval} candles)...")
 
     try:
-        results, atrs, skipped = run_scan(tf, symbols, args.atr_period)
+        regime_config = RegimeConfig.from_json(args.regime_config)
+        results, atrs, skipped, regimes, regime_errors = run_scan_with_regimes(
+            tf, symbols, regime_config, args.atr_period
+        )
     except FetchError as exc:
-        # Non-zero exit makes the GitHub run show red and email you.
         print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as exc:
+        print(f"Regime configuration error: {exc}", file=sys.stderr)
         return 1
     if not results:
         print("Error: no symbol produced usable data.", file=sys.stderr)
         return 1
 
-    print(build_table(tf, results, atrs, skipped))
+    print(build_table(tf, results, atrs, skipped, regimes=regimes))
+    for symbol, reason in regime_errors.items():
+        print(f"Regime unavailable for {symbol}: {reason}")
 
     # --- decide: who is near a level now, and which of those are NEW?
     now = datetime.now(timezone.utc)
