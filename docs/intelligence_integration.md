@@ -75,5 +75,9 @@ truth for swing and break parameters.
 - The output is a collection of evidence and explanations, not a weighted
   aggregate score or probability.
 - Configuration changes analysis behaviour only. They do not create BUY/SELL
-  signals, modify scanning or alert flows, send Telegram messages, or place or
-  cancel orders.
+  signals or alter the scanner's existing level calculations, alert rules,
+  Telegram messages, or alert memory.
+- The multi-timeframe scanner may display these results for each symbol. It
+  supplies confirmation with a direction only when its existing level logic
+  produces one unambiguous BUY or SELL candidate. Intelligence results do not
+  approve, suppress, or modify that candidate or any alert.
