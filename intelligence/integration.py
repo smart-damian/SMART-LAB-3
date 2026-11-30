@@ -63,13 +63,14 @@ class IntelligenceConfig:
             raise ValueError(
                 "put structure settings in the top-level 'structure' section"
             )
-        liquidity = build(LiquidityConfig, liquidity_values)
-        liquidity = LiquidityConfig(
-            structure=structure,
-            equal_level_tolerance_pct=liquidity.equal_level_tolerance_pct,
-            min_touches=liquidity.min_touches,
-            sweep_buffer_pct=liquidity.sweep_buffer_pct,
-        )
+        liquidity_fields = {item.name for item in fields(LiquidityConfig)} - {"structure"}
+        unknown_liquidity_fields = set(liquidity_values) - liquidity_fields
+        if unknown_liquidity_fields:
+            raise ValueError(
+                "unknown LiquidityConfig settings: "
+                f"{sorted(unknown_liquidity_fields)}"
+            )
+        liquidity = LiquidityConfig(structure=structure, **liquidity_values)
         return cls(
             regime=build(RegimeConfig, section("regime")),
             liquidity=liquidity,
