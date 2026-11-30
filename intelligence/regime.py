@@ -72,6 +72,16 @@ class RegimeConfig:
                 raise ValueError(f"{name} must be a positive integer")
         if self.fast_ema >= self.slow_ema:
             raise ValueError("fast_ema must be smaller than slow_ema")
+        required_history = max(
+            self.slow_ema,
+            self.slope_lookback + 1,
+            self.adx_period * 2,
+            self.adx_period + self.volatility_baseline,
+        )
+        if self.min_bars < required_history:
+            raise ValueError(
+                f"min_bars must be at least {required_history} for the configured indicators"
+            )
         if not 0 <= self.range_adx < self.trend_adx <= 100:
             raise ValueError("ADX thresholds must satisfy 0 <= range_adx < trend_adx <= 100")
         if self.high_volatility_ratio <= 1:
