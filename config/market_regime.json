@@ -1,5 +1,4 @@
 {
-  "_comment": "All settings used by the Market Regime Detection Engine. Edit values here; do not edit Python source.",
   "high_column": "High",
   "low_column": "Low",
   "close_column": "Close",
