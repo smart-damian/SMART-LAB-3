@@ -110,9 +110,11 @@ def calculate_sma_trend(candles: pd.DataFrame, config: SMAFilterConfig) -> SMATr
 def filter_alerts_by_sma(alerts: list, trend: SMATrend | None,
                          config: SMAFilterConfig) -> list:
     """Keep only signal directions aligned with the configured moving-average trend."""
-    if not config.enabled:
+    if not config.enabled or trend is None:
+        # Fail open when MA data is unavailable: the underlying scanner signal
+        # remains valid, and the MA layer must not suppress it during warm-up.
         return alerts
-    if trend is None or trend.direction == "NEUTRAL":
+    if trend.direction == "NEUTRAL":
         return []
     if trend.direction == "BULLISH":
         return [alert for alert in alerts if alert.signal == "BUY"]
