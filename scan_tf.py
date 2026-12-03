@@ -213,7 +213,7 @@ def build_sma_report(trends: dict[str, SMATrend | None], config: SMAFilterConfig
     for symbol in sorted(trends):
         trend = trends[symbol]
         if trend is None:
-            lines.append(f"  {symbol:<10} UNAVAILABLE (need at least {config.slow_period} completed candles)")
+            lines.append(f"  {symbol:<10} WARMING UP — MA BYPASSED (need at least {config.slow_period} completed candles; original alerts retained)")
         else:
             lines.append(
                 f"  {symbol:<10} {trend.direction:<8} "

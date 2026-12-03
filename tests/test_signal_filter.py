@@ -40,10 +40,19 @@ def test_equal_averages_block_both_directions():
     assert filter_alerts_by_sma(_alerts(), trend, cfg) == []
 
 
-def test_insufficient_history_blocks_signals():
+def test_insufficient_history_bypasses_filter_and_preserves_signals():
     cfg = SMAFilterConfig(fast_period=2, slow_period=4)
+    alerts = _alerts()
     assert calculate_sma_trend(pd.DataFrame({"Close": [1, 2, 3]}), cfg) is None
-    assert filter_alerts_by_sma(_alerts(), None, cfg) == []
+    assert filter_alerts_by_sma(alerts, None, cfg) is alerts
+
+
+def test_missing_close_column_bypasses_filter_and_preserves_signals():
+    cfg = SMAFilterConfig(fast_period=2, slow_period=4)
+    alerts = _alerts()
+    trend = calculate_sma_trend(pd.DataFrame({"Adj Close": [1, 2, 3, 4]}), cfg)
+    assert trend is None
+    assert filter_alerts_by_sma(alerts, trend, cfg) is alerts
 
 
 def test_disabled_filter_preserves_all_alerts():
