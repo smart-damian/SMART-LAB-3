@@ -39,6 +39,15 @@ from intelligence.regime import RegimeConfig, RegimeResult, classify_regime
 from intelligence.integration import IntelligenceConfig, analyze_market_intelligence
 from intelligence.diagnostics import IntelligenceDiagnosticReport, build_intelligence_diagnostics
 from signal_filter import SMAFilterConfig, SMATrend, calculate_sma_trend, filter_alerts_by_sma
+from symbol_metadata import display_symbol, load_symbol_metadata
+
+class SkippedSymbols(list):
+    """List-compatible skipped-symbol collection with per-symbol failure reasons."""
+
+    def __init__(self):
+        super().__init__()
+        self.reasons: dict[str, str] = {}
+
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_STATE_DIR = BASE_DIR / "state"
@@ -90,7 +99,7 @@ def _run_scan(
     raw = fetch(symbols, period=tf.period, interval=tf.interval)
     results: list[SymbolLevels] = []
     atrs: dict[str, float] = {}
-    skipped: list[str] = []
+    skipped: list[str] = SkippedSymbols()
     regimes: dict[str, RegimeResult | None] = {}
     regime_errors: dict[str, str] = {}
     intelligence_reports: dict[str, IntelligenceDiagnosticReport | None] = {}
@@ -146,8 +155,9 @@ def _run_scan(
                     # Missing regime history must not suppress a normal scan result.
                     regimes[symbol] = None
                     regime_errors[symbol] = str(exc)
-        except ValueError:
+        except ValueError as exc:
             skipped.append(symbol)
+            skipped.reasons[symbol] = str(exc)
 
     return (
         results, atrs, skipped, regimes, regime_errors,
@@ -272,21 +282,24 @@ def build_table(
 
 
 def build_alert_message(tf: Timeframe, alerts: list[Alert], mult: float,
-                        now: datetime | None = None) -> str:
+                        now: datetime | None = None,
+                        aliases: dict[str, str] | None = None) -> str:
     """ALERT 1: short table for Telegram. SELL = near the high, BUY = near the low."""
     now = now or datetime.now(timezone.utc)
     lines = [
         f"ALERT 1 (LEVEL) {tf.name}  {now:%Y-%m-%d %H:%M} UTC  (within {mult:g} ATR)",
-        f"{'SYMBOL':<9}{'SIGNAL':<7}{'LEVEL':>11}{'LAST':>11}{'ATRs':>6}",
+        f"{'SYMBOL (YF [MARKET])':<25}{'SIGNAL':<7}{'LEVEL':>11}{'LAST':>11}{'ATRs':>6}",
     ]
     for a in alerts:
-        lines.append(f"{a.symbol:<9}{a.signal:<7}{fmt(a.level):>11}{fmt(a.last):>11}"
+        label = display_symbol(a.symbol, aliases)
+        lines.append(f"{label:<25}{a.signal:<7}{fmt(a.level):>11}{fmt(a.last):>11}"
                      f"{a.atr_multiple:>6.2f}")
     return "\n".join(lines)
 
 
 def build_confluence_message(confluences: list[Confluence], mult: float,
-                             now: datetime | None = None, setting: Alert2Setting = ALERT2) -> str:
+                             now: datetime | None = None, setting: Alert2Setting = ALERT2,
+                             aliases: dict[str, str] | None = None) -> str:
     """ALERT 2: one entry per symbol and signal, listing ONLY the timeframes that agree,
     each with its distance from the level in ATRs. Entries are narrow (3 timeframes per
     line) so they fit a phone screen."""
@@ -297,10 +310,33 @@ def build_confluence_message(confluences: list[Confluence], mult: float,
     ]
     for c in confluences:
         lines.append("")
-        lines.append(f"{c.symbol} {c.signal} @ {fmt(c.last)}  ({len(c.multiples)} agree)")
+        lines.append(f"{display_symbol(c.symbol, aliases)} {c.signal} @ {fmt(c.last)}  ({len(c.multiples)} agree)")
         cells = [f"{tf} {m:.2f}" for tf, m in c.multiples.items()]
         for i in range(0, len(cells), 3):
             lines.append("  " + "   ".join(cells[i:i + 3]))
+    return "\n".join(lines)
+
+
+
+
+def build_data_quality_report(
+    symbols: list[str],
+    results: list[SymbolLevels],
+    skipped: list[str],
+    unsupported: list,
+) -> str:
+    """Summarize coverage and explain individual skips for console/Telegram."""
+    lines = [
+        "DATA QUALITY",
+        f"Yahoo symbols: {len(symbols)} configured | {len(results)} usable | "
+        f"{len(skipped)} skipped | {len(unsupported)} unsupported",
+    ]
+    reasons = getattr(skipped, "reasons", {})
+    for symbol in skipped:
+        reason = reasons.get(symbol, "no usable OHLC data")
+        lines.append(f"  SKIPPED {symbol}: {reason}")
+    for item in unsupported:
+        lines.append(f"  UNSUPPORTED {item.ticker}: {item.description}")
     return "\n".join(lines)
 
 
@@ -328,8 +364,11 @@ def main() -> int:
         parser.error("--atr-period must be >= 1 and --atr-mult must be > 0")
 
     tf = get_timeframe(args.timeframe)
-    symbols = load_symbols(Path(args.symbols_file))
-    print(f"[{tf.name}] fetching {len(symbols)} symbols ({tf.period} of {tf.interval} candles)...")
+    symbols_path = Path(args.symbols_file)
+    symbols = load_symbols(symbols_path)
+    symbol_metadata = load_symbol_metadata(symbols_path)
+    aliases = symbol_metadata.aliases
+    print(f"[{tf.name}] fetching {len(symbols)} Yahoo Finance symbols ({tf.period} of {tf.interval} candles)...")
 
     try:
         signal_config = SMAFilterConfig.from_json(args.signal_config)
@@ -365,6 +404,8 @@ def main() -> int:
 
     print(build_table(tf, results, atrs, skipped, regimes=regimes))
     print()
+    print(build_data_quality_report(symbols, results, skipped, symbol_metadata.unsupported))
+    print()
     print(build_sma_report(sma_trends, signal_config))
     if args.regime_config:
         for symbol, reason in regime_errors.items():
@@ -399,9 +440,11 @@ def main() -> int:
 
     sections = []
     if plan.new_alerts:
-        sections.append(build_alert_message(tf, plan.new_alerts, args.atr_mult, now))
+        sections.append(build_alert_message(tf, plan.new_alerts, args.atr_mult, now, aliases))
     if plan.confluences:
-        sections.append(build_confluence_message(plan.confluences, args.atr_mult, now))
+        sections.append(build_confluence_message(plan.confluences, args.atr_mult, now, aliases=aliases))
+    if sections:
+        sections.append(build_data_quality_report(symbols, results, skipped, symbol_metadata.unsupported))
     message = "\n\n".join(sections)  # ONE Telegram message, so it is sent or not as a whole
     print("\n" + (message if message else "No new alerts."))
 
