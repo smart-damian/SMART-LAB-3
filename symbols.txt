@@ -293,6 +293,6 @@ XPEV  # [XPEVm]
 YUMC  # [YUMCm]
 ZTO  # [ZTOm]
 
-# No public Yahoo Finance ticker; retained from source directory but not sent to yfinance:
-# [ANTm] — Anthropic PBC
-# [SPCXm] — Space Exploration Technologies Corp. (SpaceX) Inc.
+# Explicitly unsupported: no public Yahoo Finance ticker; excluded from fetch requests.
+# UNSUPPORTED: ANTm | Anthropic PBC
+# UNSUPPORTED: SPCXm | Space Exploration Technologies Corp. (SpaceX)
