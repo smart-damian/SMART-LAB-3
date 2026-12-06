@@ -20,6 +20,7 @@ Intelligence output is informational; the SMA gate is the only new signal rule.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,12 +40,42 @@ from intelligence.regime import RegimeConfig, RegimeResult, classify_regime
 from intelligence.integration import IntelligenceConfig, analyze_market_intelligence
 from intelligence.diagnostics import IntelligenceDiagnosticReport, build_intelligence_diagnostics
 from signal_filter import SMAFilterConfig, SMATrend, calculate_sma_trend, filter_alerts_by_sma
+from symbol_metadata import display_symbol, load_symbol_metadata
+
+def load_alert_settings(path: str | Path) -> dict[str, bool]:
+    """Load independent Telegram alert switches; both default to enabled."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid alert config JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("alert config must be a JSON object")
+    allowed = {"alert1_enabled", "alert2_enabled"}
+    unknown = set(data) - allowed
+    if unknown:
+        raise ValueError(f"unknown alert config key(s): {', '.join(sorted(unknown))}")
+    settings = {"alert1_enabled": True, "alert2_enabled": True}
+    for key, value in data.items():
+        if not isinstance(value, bool):
+            raise ValueError(f"{key} must be true or false")
+        settings[key] = value
+    return settings
+
+
+class SkippedSymbols(list):
+    """List-compatible skipped-symbol collection with per-symbol failure reasons."""
+
+    def __init__(self):
+        super().__init__()
+        self.reasons: dict[str, str] = {}
+
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_STATE_DIR = BASE_DIR / "state"
 DEFAULT_REGIME_CONFIG = BASE_DIR / "config" / "market_regime.json"
 DEFAULT_INTELLIGENCE_CONFIG = BASE_DIR / "config" / "intelligence.json"
 DEFAULT_SIGNAL_CONFIG = BASE_DIR / "config" / "signal.json"
+DEFAULT_ALERT_CONFIG = BASE_DIR / "config" / "alerts.json"
 
 
 def drop_forming_candle(df, tf: Timeframe, now: datetime | None = None):
@@ -90,7 +121,7 @@ def _run_scan(
     raw = fetch(symbols, period=tf.period, interval=tf.interval)
     results: list[SymbolLevels] = []
     atrs: dict[str, float] = {}
-    skipped: list[str] = []
+    skipped: list[str] = SkippedSymbols()
     regimes: dict[str, RegimeResult | None] = {}
     regime_errors: dict[str, str] = {}
     intelligence_reports: dict[str, IntelligenceDiagnosticReport | None] = {}
@@ -146,8 +177,9 @@ def _run_scan(
                     # Missing regime history must not suppress a normal scan result.
                     regimes[symbol] = None
                     regime_errors[symbol] = str(exc)
-        except ValueError:
+        except ValueError as exc:
             skipped.append(symbol)
+            skipped.reasons[symbol] = str(exc)
 
     return (
         results, atrs, skipped, regimes, regime_errors,
@@ -272,21 +304,24 @@ def build_table(
 
 
 def build_alert_message(tf: Timeframe, alerts: list[Alert], mult: float,
-                        now: datetime | None = None) -> str:
+                        now: datetime | None = None,
+                        aliases: dict[str, str] | None = None) -> str:
     """ALERT 1: short table for Telegram. SELL = near the high, BUY = near the low."""
     now = now or datetime.now(timezone.utc)
     lines = [
         f"ALERT 1 (LEVEL) {tf.name}  {now:%Y-%m-%d %H:%M} UTC  (within {mult:g} ATR)",
-        f"{'SYMBOL':<9}{'SIGNAL':<7}{'LEVEL':>11}{'LAST':>11}{'ATRs':>6}",
+        f"{'SYMBOL (YF [MARKET])':<25}{'SIGNAL':<7}{'LEVEL':>11}{'LAST':>11}{'ATRs':>6}",
     ]
     for a in alerts:
-        lines.append(f"{a.symbol:<9}{a.signal:<7}{fmt(a.level):>11}{fmt(a.last):>11}"
+        label = display_symbol(a.symbol, aliases)
+        lines.append(f"{label:<25}{a.signal:<7}{fmt(a.level):>11}{fmt(a.last):>11}"
                      f"{a.atr_multiple:>6.2f}")
     return "\n".join(lines)
 
 
 def build_confluence_message(confluences: list[Confluence], mult: float,
-                             now: datetime | None = None, setting: Alert2Setting = ALERT2) -> str:
+                             now: datetime | None = None, setting: Alert2Setting = ALERT2,
+                             aliases: dict[str, str] | None = None) -> str:
     """ALERT 2: one entry per symbol and signal, listing ONLY the timeframes that agree,
     each with its distance from the level in ATRs. Entries are narrow (3 timeframes per
     line) so they fit a phone screen."""
@@ -297,10 +332,33 @@ def build_confluence_message(confluences: list[Confluence], mult: float,
     ]
     for c in confluences:
         lines.append("")
-        lines.append(f"{c.symbol} {c.signal} @ {fmt(c.last)}  ({len(c.multiples)} agree)")
+        lines.append(f"{display_symbol(c.symbol, aliases)} {c.signal} @ {fmt(c.last)}  ({len(c.multiples)} agree)")
         cells = [f"{tf} {m:.2f}" for tf, m in c.multiples.items()]
         for i in range(0, len(cells), 3):
             lines.append("  " + "   ".join(cells[i:i + 3]))
+    return "\n".join(lines)
+
+
+
+
+def build_data_quality_report(
+    symbols: list[str],
+    results: list[SymbolLevels],
+    skipped: list[str],
+    unsupported: list,
+) -> str:
+    """Summarize coverage and explain individual skips for console output."""
+    lines = [
+        "DATA QUALITY",
+        f"Yahoo symbols: {len(symbols)} configured | {len(results)} usable | "
+        f"{len(skipped)} skipped | {len(unsupported)} unsupported",
+    ]
+    reasons = getattr(skipped, "reasons", {})
+    for symbol in skipped:
+        reason = reasons.get(symbol, "no usable OHLC data")
+        lines.append(f"  SKIPPED {symbol}: {reason}")
+    for item in unsupported:
+        lines.append(f"  UNSUPPORTED {item.ticker}: {item.description}")
     return "\n".join(lines)
 
 
@@ -319,6 +377,8 @@ def main() -> int:
                         help="JSON file containing all market-intelligence settings")
     parser.add_argument("--signal-config", default=str(DEFAULT_SIGNAL_CONFIG),
                         help="JSON file containing the configurable SMA trend filter")
+    parser.add_argument("--alert-config", default=str(DEFAULT_ALERT_CONFIG),
+                        help="JSON file containing independent Alert 1 and Alert 2 enable switches")
     parser.add_argument("--regime-config", default=None,
                         help=argparse.SUPPRESS)
     parser.add_argument("--no-telegram", action="store_true",
@@ -328,10 +388,14 @@ def main() -> int:
         parser.error("--atr-period must be >= 1 and --atr-mult must be > 0")
 
     tf = get_timeframe(args.timeframe)
-    symbols = load_symbols(Path(args.symbols_file))
-    print(f"[{tf.name}] fetching {len(symbols)} symbols ({tf.period} of {tf.interval} candles)...")
+    symbols_path = Path(args.symbols_file)
+    symbols = load_symbols(symbols_path)
+    symbol_metadata = load_symbol_metadata(symbols_path)
+    aliases = symbol_metadata.aliases
+    print(f"[{tf.name}] fetching {len(symbols)} Yahoo Finance symbols ({tf.period} of {tf.interval} candles)...")
 
     try:
+        alert_settings = load_alert_settings(args.alert_config)
         signal_config = SMAFilterConfig.from_json(args.signal_config)
         if args.regime_config:
             # Preserve the previous regime-only command-line behaviour.
@@ -363,7 +427,11 @@ def main() -> int:
         print("Error: no symbol produced usable data.", file=sys.stderr)
         return 1
 
+    print(f"Telegram alerts: Alert 1={'ON' if alert_settings['alert1_enabled'] else 'OFF'} | "
+          f"Alert 2={'ON' if alert_settings['alert2_enabled'] else 'OFF'}")
     print(build_table(tf, results, atrs, skipped, regimes=regimes))
+    print()
+    print(build_data_quality_report(symbols, results, skipped, symbol_metadata.unsupported))
     print()
     print(build_sma_report(sma_trends, signal_config))
     if args.regime_config:
@@ -386,22 +454,23 @@ def main() -> int:
     ]
     own_path = state_path(args.state_dir, tf.name)
     partners = {}
-    if tf.name == ALERT2.base:  # only the fastest Alert 2 timeframe evaluates it
+    if alert_settings["alert2_enabled"] and tf.name == ALERT2.base:  # only the fastest Alert 2 timeframe evaluates it
         partners = {n: load_state(state_path(args.state_dir, n)) for n in ALERT2.partners}
     last_prices = {r.symbol: r.last_close for r in results}
     plan = plan_alerts(tf.name, alerts_now, skipped, load_state(own_path), partners, now,
                        last_prices=last_prices)
 
-    for note in plan.notes:
-        print(f"Note: {note}")
+    if alert_settings["alert2_enabled"]:
+        for note in plan.notes:
+            print(f"Note: {note}")
     if plan.still_near:
         print(f"{plan.still_near} signal(s) still active but already alerted earlier: not repeated.")
 
     sections = []
-    if plan.new_alerts:
-        sections.append(build_alert_message(tf, plan.new_alerts, args.atr_mult, now))
-    if plan.confluences:
-        sections.append(build_confluence_message(plan.confluences, args.atr_mult, now))
+    if alert_settings["alert1_enabled"] and plan.new_alerts:
+        sections.append(build_alert_message(tf, plan.new_alerts, args.atr_mult, now, aliases))
+    if alert_settings["alert2_enabled"] and plan.confluences:
+        sections.append(build_confluence_message(plan.confluences, args.atr_mult, now, aliases=aliases))
     message = "\n\n".join(sections)  # ONE Telegram message, so it is sent or not as a whole
     print("\n" + (message if message else "No new alerts."))
 
