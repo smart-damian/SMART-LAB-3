@@ -20,6 +20,7 @@ Intelligence output is informational; the SMA gate is the only new signal rule.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,6 +42,26 @@ from intelligence.diagnostics import IntelligenceDiagnosticReport, build_intelli
 from signal_filter import SMAFilterConfig, SMATrend, calculate_sma_trend, filter_alerts_by_sma
 from symbol_metadata import display_symbol, load_symbol_metadata
 
+def load_alert_settings(path: str | Path) -> dict[str, bool]:
+    """Load independent Telegram alert switches; both default to enabled."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid alert config JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("alert config must be a JSON object")
+    allowed = {"alert1_enabled", "alert2_enabled"}
+    unknown = set(data) - allowed
+    if unknown:
+        raise ValueError(f"unknown alert config key(s): {', '.join(sorted(unknown))}")
+    settings = {"alert1_enabled": True, "alert2_enabled": True}
+    for key, value in data.items():
+        if not isinstance(value, bool):
+            raise ValueError(f"{key} must be true or false")
+        settings[key] = value
+    return settings
+
+
 class SkippedSymbols(list):
     """List-compatible skipped-symbol collection with per-symbol failure reasons."""
 
@@ -54,6 +75,7 @@ DEFAULT_STATE_DIR = BASE_DIR / "state"
 DEFAULT_REGIME_CONFIG = BASE_DIR / "config" / "market_regime.json"
 DEFAULT_INTELLIGENCE_CONFIG = BASE_DIR / "config" / "intelligence.json"
 DEFAULT_SIGNAL_CONFIG = BASE_DIR / "config" / "signal.json"
+DEFAULT_ALERT_CONFIG = BASE_DIR / "config" / "alerts.json"
 
 
 def drop_forming_candle(df, tf: Timeframe, now: datetime | None = None):
@@ -355,6 +377,8 @@ def main() -> int:
                         help="JSON file containing all market-intelligence settings")
     parser.add_argument("--signal-config", default=str(DEFAULT_SIGNAL_CONFIG),
                         help="JSON file containing the configurable SMA trend filter")
+    parser.add_argument("--alert-config", default=str(DEFAULT_ALERT_CONFIG),
+                        help="JSON file containing independent Alert 1 and Alert 2 enable switches")
     parser.add_argument("--regime-config", default=None,
                         help=argparse.SUPPRESS)
     parser.add_argument("--no-telegram", action="store_true",
@@ -371,6 +395,7 @@ def main() -> int:
     print(f"[{tf.name}] fetching {len(symbols)} Yahoo Finance symbols ({tf.period} of {tf.interval} candles)...")
 
     try:
+        alert_settings = load_alert_settings(args.alert_config)
         signal_config = SMAFilterConfig.from_json(args.signal_config)
         if args.regime_config:
             # Preserve the previous regime-only command-line behaviour.
@@ -402,6 +427,8 @@ def main() -> int:
         print("Error: no symbol produced usable data.", file=sys.stderr)
         return 1
 
+    print(f"Telegram alerts: Alert 1={'ON' if alert_settings['alert1_enabled'] else 'OFF'} | "
+          f"Alert 2={'ON' if alert_settings['alert2_enabled'] else 'OFF'}")
     print(build_table(tf, results, atrs, skipped, regimes=regimes))
     print()
     print(build_data_quality_report(symbols, results, skipped, symbol_metadata.unsupported))
@@ -427,21 +454,22 @@ def main() -> int:
     ]
     own_path = state_path(args.state_dir, tf.name)
     partners = {}
-    if tf.name == ALERT2.base:  # only the fastest Alert 2 timeframe evaluates it
+    if alert_settings["alert2_enabled"] and tf.name == ALERT2.base:  # only the fastest Alert 2 timeframe evaluates it
         partners = {n: load_state(state_path(args.state_dir, n)) for n in ALERT2.partners}
     last_prices = {r.symbol: r.last_close for r in results}
     plan = plan_alerts(tf.name, alerts_now, skipped, load_state(own_path), partners, now,
                        last_prices=last_prices)
 
-    for note in plan.notes:
-        print(f"Note: {note}")
+    if alert_settings["alert2_enabled"]:
+        for note in plan.notes:
+            print(f"Note: {note}")
     if plan.still_near:
         print(f"{plan.still_near} signal(s) still active but already alerted earlier: not repeated.")
 
     sections = []
-    if plan.new_alerts:
+    if alert_settings["alert1_enabled"] and plan.new_alerts:
         sections.append(build_alert_message(tf, plan.new_alerts, args.atr_mult, now, aliases))
-    if plan.confluences:
+    if alert_settings["alert2_enabled"] and plan.confluences:
         sections.append(build_confluence_message(plan.confluences, args.atr_mult, now, aliases=aliases))
     message = "\n\n".join(sections)  # ONE Telegram message, so it is sent or not as a whole
     print("\n" + (message if message else "No new alerts."))
