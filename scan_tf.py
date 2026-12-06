@@ -325,7 +325,7 @@ def build_data_quality_report(
     skipped: list[str],
     unsupported: list,
 ) -> str:
-    """Summarize coverage and explain individual skips for console/Telegram."""
+    """Summarize coverage and explain individual skips for console output."""
     lines = [
         "DATA QUALITY",
         f"Yahoo symbols: {len(symbols)} configured | {len(results)} usable | "
@@ -443,8 +443,6 @@ def main() -> int:
         sections.append(build_alert_message(tf, plan.new_alerts, args.atr_mult, now, aliases))
     if plan.confluences:
         sections.append(build_confluence_message(plan.confluences, args.atr_mult, now, aliases=aliases))
-    if sections:
-        sections.append(build_data_quality_report(symbols, results, skipped, symbol_metadata.unsupported))
     message = "\n\n".join(sections)  # ONE Telegram message, so it is sent or not as a whole
     print("\n" + (message if message else "No new alerts."))
 
