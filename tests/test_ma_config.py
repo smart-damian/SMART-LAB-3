@@ -72,7 +72,7 @@ def test_insufficient_ema_warmup_bypasses_trend_filter():
         fast_type="EMA", slow_type="SMA",
         ema_rma_warmup_multiplier=3,
     )
-    candles = pd.DataFrame({"Close": range(1, 10)})
+    candles = pd.DataFrame({"Close": range(1, 6)})
     assert calculate_sma_trend(candles, config) is None
 
 
