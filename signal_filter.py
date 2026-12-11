@@ -53,6 +53,17 @@ class SMAFilterConfig:
         if any(not isinstance(value, bool) for value in self.timeframes.values()):
             raise ValueError("every timeframe switch must be true or false")
 
+    @property
+    def minimum_history(self) -> int:
+        """Minimum completed candles required by both configured averages."""
+        fast_required = self.fast_period * (
+            self.ema_rma_warmup_multiplier if self.fast_type in ("EMA", "RMA") else 1
+        )
+        slow_required = self.slow_period * (
+            self.ema_rma_warmup_multiplier if self.slow_type in ("EMA", "RMA") else 1
+        )
+        return max(fast_required, slow_required)
+
     def for_timeframe(self, timeframe: str) -> "SMAFilterConfig":
         """Return an effective config with global and per-timeframe switches applied."""
         if timeframe not in SUPPORTED_TIMEFRAMES:
