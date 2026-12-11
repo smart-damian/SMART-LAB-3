@@ -80,10 +80,7 @@ class SMAFilterConfig:
             raise ValueError(f"cannot load moving-average configuration: {exc}") from exc
         if not isinstance(data, dict):
             raise ValueError("moving-average config must be a JSON object")
-        # New MARKET-STATE format, with legacy SMART-LAB-3 formats still accepted.
         section = data.get("moving_average")
-        if section is None:
-            section = data.get("ma_trend_filter", data.get("sma_trend_filter"))
         if not isinstance(section, dict):
             raise ValueError("config must contain a moving_average object")
         try:
