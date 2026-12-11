@@ -74,7 +74,7 @@ BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_STATE_DIR = BASE_DIR / "state"
 DEFAULT_REGIME_CONFIG = BASE_DIR / "config" / "market_regime.json"
 DEFAULT_INTELLIGENCE_CONFIG = BASE_DIR / "config" / "intelligence.json"
-DEFAULT_SIGNAL_CONFIG = BASE_DIR / "config" / "signal.json"
+DEFAULT_MA_CONFIG = BASE_DIR / "config" / "ma.json"
 DEFAULT_ALERT_CONFIG = BASE_DIR / "config" / "alerts.json"
 
 
@@ -245,7 +245,7 @@ def build_sma_report(trends: dict[str, SMATrend | None], config: SMAFilterConfig
     for symbol in sorted(trends):
         trend = trends[symbol]
         if trend is None:
-            lines.append(f"  {symbol:<10} WARMING UP — MA BYPASSED (need at least {config.slow_period} completed candles; original alerts retained)")
+            lines.append(f"  {symbol:<10} WARMING UP — MA BYPASSED (need at least {config.minimum_history} completed candles; original alerts retained)")
         else:
             lines.append(
                 f"  {symbol:<10} {trend.direction:<8} "
@@ -375,8 +375,8 @@ def main() -> int:
                         help=f"alert when within this many ATRs of a high/low (default {ATR_MULT:g})")
     parser.add_argument("--intelligence-config", default=str(DEFAULT_INTELLIGENCE_CONFIG),
                         help="JSON file containing all market-intelligence settings")
-    parser.add_argument("--signal-config", default=str(DEFAULT_SIGNAL_CONFIG),
-                        help="JSON file containing the configurable SMA trend filter")
+    parser.add_argument("--ma-config", dest="ma_config", default=str(DEFAULT_MA_CONFIG),
+                        help="JSON file containing global and per-timeframe moving-average settings")
     parser.add_argument("--alert-config", default=str(DEFAULT_ALERT_CONFIG),
                         help="JSON file containing independent Alert 1 and Alert 2 enable switches")
     parser.add_argument("--regime-config", default=None,
@@ -396,7 +396,7 @@ def main() -> int:
 
     try:
         alert_settings = load_alert_settings(args.alert_config)
-        signal_config = SMAFilterConfig.from_json(args.signal_config)
+        signal_config = SMAFilterConfig.from_json(args.ma_config).for_timeframe(tf.name)
         if args.regime_config:
             # Preserve the previous regime-only command-line behaviour.
             regime_config = RegimeConfig.from_json(args.regime_config)

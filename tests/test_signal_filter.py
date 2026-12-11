@@ -85,18 +85,17 @@ def test_fast_and_slow_types_can_be_configured_independently():
     assert trend is not None
 
 
-def test_config_loads_new_section_and_preserves_old_section(tmp_path):
-    for section_name in ("ma_trend_filter", "sma_trend_filter"):
-        path = tmp_path / "signal.json"
-        path.write_text(json.dumps({
-            section_name: {
-                "enabled": True, "fast_period": 5, "slow_period": 20,
-                "fast_type": "EMA", "slow_type": "RMA",
-            }
-        }))
-        cfg = SMAFilterConfig.from_json(path)
-        assert cfg.fast_type == "EMA"
-        assert cfg.slow_type == "RMA"
+def test_config_loads_moving_average_section(tmp_path):
+    path = tmp_path / "ma.json"
+    path.write_text(json.dumps({
+        "moving_average": {
+            "enabled": True, "fast_period": 5, "slow_period": 20,
+            "fast_type": "EMA", "slow_type": "RMA",
+        }
+    }))
+    cfg = SMAFilterConfig.from_json(path)
+    assert cfg.fast_type == "EMA"
+    assert cfg.slow_type == "RMA"
 
 
 @pytest.mark.parametrize("kind", ["DEMA", "", "unknown"])
