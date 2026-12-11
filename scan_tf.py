@@ -375,7 +375,7 @@ def main() -> int:
                         help=f"alert when within this many ATRs of a high/low (default {ATR_MULT:g})")
     parser.add_argument("--intelligence-config", default=str(DEFAULT_INTELLIGENCE_CONFIG),
                         help="JSON file containing all market-intelligence settings")
-    parser.add_argument("--ma-config", "--signal-config", dest="ma_config", default=str(DEFAULT_MA_CONFIG),
+    parser.add_argument("--ma-config", dest="ma_config", default=str(DEFAULT_MA_CONFIG),
                         help="JSON file containing global and per-timeframe moving-average settings")
     parser.add_argument("--alert-config", default=str(DEFAULT_ALERT_CONFIG),
                         help="JSON file containing independent Alert 1 and Alert 2 enable switches")
